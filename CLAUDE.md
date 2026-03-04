@@ -1,213 +1,449 @@
 # cc-wf-studio Development Guidelines
 
-Auto-generated from all feature plans. Last updated: 2025-11-01
+Last updated: 2026-03-04 | Current version: 3.9.1
 
-## Active Technologies
-- ローカルファイルシステム (`.vscode/workflows/*.json`, `.claude/skills/*.md`, `.claude/commands/*.md`) (001-cc-wf-studio)
-- TypeScript 5.3 (VSCode Extension Host), React 18.2 (Webview UI) (001-node-types-extension)
-- ローカルファイルシステム (`.vscode/workflows/*.json`) (001-node-types-extension)
-- TypeScript 5.3 (Extension Host & Webview shared types), React 18.2 (Webview UI) (001-ai-workflow-generation)
-- File system (workflow schema JSON in resources/, generated workflows in canvas state) (001-ai-workflow-generation)
-- TypeScript 5.3.0 (001-skill-node)
-- File system (SKILL.md files in `~/.claude/skills/` and `.claude/skills/`), workflow JSON files in `.vscode/workflows/` (001-skill-node)
-- TypeScript 5.3 (Extension Host), React 18.2 (Webview UI) (001-ai-skill-generation)
-- File system (existing SKILL.md files in `~/.claude/skills/` and `.claude/skills/`, workflow-schema.json in resources/) (001-ai-skill-generation)
-- Workflow JSON files in `.vscode/workflows/` directory (conversation history embedded in workflow metadata) (001-ai-workflow-refinement)
-- TypeScript 5.3.0 (VSCode Extension Host), TypeScript/React 18.2 (Webview UI) + VSCode Extension API 1.80.0+, React 18.2, React Flow (visual canvas), Zustand (state management), child_process (Claude Code CLI execution) (001-mcp-node)
-- Workflow JSON files in `.vscode/workflows/` directory, Claude Code MCP configuration (user/project/enterprise scopes) (001-mcp-node)
-- TypeScript 5.3.0 (VSCode Extension Host), TypeScript/React 18.2 (Webview UI) + VSCode Extension API 1.80.0+, React 18.2, React Flow (visual canvas), Zustand (state management), existing MCP SDK client services (001-mcp-natural-language-mode)
-- Workflow JSON files in `.vscode/workflows/` directory (extends existing McpNodeData structure) (001-mcp-natural-language-mode)
-- TypeScript 5.3 (VSCode Extension Host), React 18.2 (Webview UI), @slack/web-api 7.x, Node.js http (OAuth callback server), VSCode Secret Storage (001-slack-workflow-sharing)
-- Workflow JSON files in `.vscode/workflows/` directory, Slack message attachments (workflow storage), VSCode Secret Storage (OAuth tokens) (001-slack-workflow-sharing)
+## Project Overview
 
-- TypeScript 5.x (VSCode Extension Host), React 18.x (Webview UI) (001-cc-wf-studio)
+**Claude Code Workflow Studio** is a VSCode extension that provides a visual workflow editor
+for Claude Code Slash Commands, Sub Agents, Agent Skills, and MCP Tools. Users design
+workflows on a React Flow canvas in a Webview panel; the Extension Host persists them as
+JSON files, executes Claude Code CLI for AI generation/refinement, and integrates with
+Slack and MCP servers.
+
+Repository: <https://github.com/breaking-brake/cc-wf-studio>
+Publisher: `breaking-brake` | License: AGPL-3.0-or-later | VSCode engine: `^1.80.0`
+
+---
+
+## Technology Stack
+
+### Extension Host (Node.js / CommonJS)
+| Concern | Technology |
+|---|---|
+| Language | TypeScript 5.3 (strict mode) |
+| Runtime | Node.js via VSCode Extension Host |
+| CLI execution | `nano-spawn` ^2.0.0 (cross-platform; replaced child_process for Windows compat) |
+| MCP SDK | `@modelcontextprotocol/sdk` ^1.24.3 |
+| Slack API | `@slack/web-api` ^7.13.0 |
+| Schema format | `@toon-format/toon` ^1.4.0 (reduces AI prompt tokens ~23%) |
+| Bundler | Vite 7 (`vite.extension.config.ts`) |
+| Linter/Formatter | Biome 2.3.8 |
+
+### Webview (React / ESM)
+| Concern | Technology |
+|---|---|
+| Language | TypeScript 5.3 |
+| UI framework | React 19 + React DOM 19 |
+| Visual canvas | React Flow (reactflow) ^11.10.0 |
+| State management | Zustand ^5.0.9 |
+| UI components | Radix UI primitives |
+| Icons | Lucide React |
+| Product tour | driver.js |
+| Bundler | Vite 7 (`src/webview/vite.config.ts`) |
+| Unit tests | Vitest 4 |
+
+### Code Quality (Biome `biome.json`)
+- Indent: 2 spaces
+- Line width: 100 characters
+- Quotes: single
+- Trailing commas: ES5
+- Semicolons: always
+- Import organization: on (Biome assist)
+
+---
 
 ## Project Structure
 
 ```text
-src/
-tests/
+cc-wf-studio/
+├── src/
+│   ├── extension/                  # Extension Host (Node.js)
+│   │   ├── extension.ts            # Activation entry point, global log(), URI handler
+│   │   ├── webview-content.ts      # Generates HTML for the Webview panel
+│   │   ├── commands/               # Message handlers (one file per feature area)
+│   │   │   ├── open-editor.ts      # Creates WebviewPanel, routes ALL WebviewMessages
+│   │   │   ├── save-workflow.ts    # SAVE_WORKFLOW handler
+│   │   │   ├── load-workflow.ts    # LOAD_WORKFLOW handler
+│   │   │   ├── load-workflow-list.ts
+│   │   │   ├── export-workflow.ts  # EXPORT_WORKFLOW → .claude/agents|commands/*.md
+│   │   │   ├── workflow-refinement.ts  # REFINE_WORKFLOW, CANCEL_REFINEMENT
+│   │   │   ├── skill-operations.ts # BROWSE_SKILLS, CREATE_SKILL, VALIDATE_SKILL_FILE
+│   │   │   ├── mcp-handlers.ts     # LIST_MCP_SERVERS, GET_MCP_TOOLS, etc.
+│   │   │   ├── slack-share-workflow.ts
+│   │   │   ├── slack-import-workflow.ts
+│   │   │   ├── slack-connect-manual.ts
+│   │   │   ├── slack-connect-oauth.ts
+│   │   │   ├── slack-description-generation.ts
+│   │   │   ├── workflow-name-generation.ts
+│   │   │   └── (ai-generation.ts — note: not present, handled via refinement-service)
+│   │   ├── services/               # Business logic (stateless where possible)
+│   │   │   ├── claude-code-service.ts      # Executes Claude Code CLI via nano-spawn
+│   │   │   ├── refinement-service.ts       # Streaming AI workflow refinement
+│   │   │   ├── refinement-prompt-builder.ts
+│   │   │   ├── schema-loader-service.ts    # Loads/caches workflow-schema.json
+│   │   │   ├── skill-service.ts            # Scans SKILL.md files
+│   │   │   ├── skill-relevance-matcher.ts  # Keyword scoring for Skill selection
+│   │   │   ├── skill-file-generator.ts     # Creates SKILL.md files
+│   │   │   ├── file-service.ts             # Workspace file I/O
+│   │   │   ├── export-service.ts           # Converts workflow → .claude/*.md files
+│   │   │   ├── mcp-sdk-client.ts           # MCP SDK connection + tool discovery
+│   │   │   ├── mcp-cache-service.ts        # In-memory MCP server/tool cache
+│   │   │   ├── mcp-cli-service.ts          # `claude mcp list` CLI wrapper
+│   │   │   ├── mcp-config-reader.ts        # Reads Claude MCP config files
+│   │   │   ├── slack-api-service.ts        # @slack/web-api wrapper
+│   │   │   ├── slack-oauth-service.ts      # OAuth flow management
+│   │   │   ├── slack-description-prompt-builder.ts
+│   │   │   ├── workflow-name-prompt-builder.ts
+│   │   │   ├── terminal-execution-service.ts  # Run as Slash Command in VSCode terminal
+│   │   │   ├── ai-metrics-service.ts       # A/B schema format metrics
+│   │   │   └── yaml-parser.ts              # SKILL.md frontmatter parsing
+│   │   ├── utils/
+│   │   │   ├── validate-workflow.ts        # AI-generated workflow validation
+│   │   │   ├── workflow-validator.ts       # File-based workflow validation
+│   │   │   ├── migrate-workflow.ts         # Schema version migrations
+│   │   │   ├── sensitive-data-detector.ts  # Detects secrets in workflow content
+│   │   │   ├── path-utils.ts
+│   │   │   ├── schema-parser.ts            # Toon schema parsing
+│   │   │   ├── slack-error-handler.ts
+│   │   │   ├── slack-message-builder.ts
+│   │   │   └── slack-token-manager.ts      # VSCode SecretStorage wrapper
+│   │   ├── i18n/
+│   │   │   ├── i18n-service.ts
+│   │   │   ├── translation-keys.ts
+│   │   │   └── translations/ (en, ja, ko, zh-CN, zh-TW)
+│   │   └── types/
+│   │       ├── slack-integration-types.ts
+│   │       └── slack-messages.ts
+│   ├── shared/                     # Types shared between Extension Host and Webview
+│   │   └── types/
+│   │       ├── workflow-definition.ts  # Core data model (NodeType enum, Workflow, etc.)
+│   │       ├── messages.ts             # ExtensionMessage / WebviewMessage union types
+│   │       ├── mcp-node.ts             # MCP server/tool reference types
+│   │       └── ai-metrics.ts
+│   └── webview/                    # React Webview application
+│       ├── index.html
+│       ├── package.json            # Separate npm workspace (react, reactflow, zustand)
+│       ├── vite.config.ts
+│       └── src/
+│           ├── main.tsx            # React entry point; acquires vscode API handle
+│           ├── App.tsx             # Root component
+│           ├── stores/
+│           │   ├── workflow-store.ts   # Zustand store: nodes, edges, active workflow
+│           │   └── refinement-store.ts # Zustand store: chat history, AI state
+│           ├── services/
+│           │   ├── vscode-bridge.ts        # postMessage wrappers (Promise-based)
+│           │   ├── ai-generation-service.ts
+│           │   ├── refinement-service.ts
+│           │   ├── mcp-service.ts
+│           │   ├── skill-browser-service.ts
+│           │   ├── slack-integration-service.ts
+│           │   └── workflow-service.ts
+│           ├── components/
+│           │   ├── WorkflowEditor.tsx  # React Flow canvas wrapper
+│           │   ├── Toolbar.tsx         # Save, Export, AI Generate, Run buttons
+│           │   ├── NodePalette.tsx     # Drag-and-drop node palette
+│           │   ├── PropertyOverlay.tsx # Node property editor panel
+│           │   ├── nodes/              # Custom React Flow node components
+│           │   │   ├── StartNode.tsx, EndNode.tsx, PromptNode.tsx
+│           │   │   ├── SubAgentNode.tsx, SubAgentFlowNode.tsx
+│           │   │   ├── AskUserQuestionNode.tsx
+│           │   │   ├── IfElseNode.tsx, SwitchNode.tsx, BranchNode.tsx (legacy)
+│           │   │   ├── SkillNode.tsx
+│           │   │   └── McpNode/McpNode.tsx
+│           │   ├── dialogs/            # Modal dialogs
+│           │   │   ├── RefinementChatPanel.tsx   # AI chat sidebar
+│           │   │   ├── McpNodeDialog.tsx          # MCP wizard (creation)
+│           │   │   ├── McpNodeEditDialog.tsx      # MCP wizard (editing)
+│           │   │   ├── SkillBrowserDialog.tsx
+│           │   │   ├── SkillCreationDialog.tsx
+│           │   │   ├── SlackShareDialog.tsx
+│           │   │   ├── SubAgentFlowDialog.tsx
+│           │   │   └── ConfirmDialog.tsx
+│           │   ├── chat/               # Chat UI components (for RefinementChatPanel)
+│           │   ├── common/             # Shared UI primitives
+│           │   ├── mcp/                # MCP-specific UI (server list, tool list, params)
+│           │   ├── mode-selection/     # MCP node mode wizard steps
+│           │   └── toolbar/
+│           ├── hooks/                  # Custom React hooks
+│           ├── i18n/                   # Webview i18n (same 5 locales as extension)
+│           ├── contexts/
+│           ├── constants/
+│           ├── types/
+│           └── utils/
+├── resources/
+│   ├── workflow-schema.json        # AI prompt schema (JSON format, ~16KB)
+│   └── workflow-schema.toon        # AI prompt schema (toon format, generated, ~23% smaller)
+├── contracts/                      # JSON Schema contracts (extension ↔ webview API)
+│   ├── extension-webview-messages.schema.json
+│   ├── mcp-cli.schema.json
+│   └── workflow-mcp-node.schema.json
+├── specs/                          # Feature specifications (one dir per feature)
+│   └── 001-*/  (spec.md, plan.md, tasks.md, data-model.md, etc.)
+├── docs/
+│   ├── schema-maintenance.md
+│   └── release-automation.md
+├── scripts/
+│   └── generate-toon-schema.ts     # Converts workflow-schema.json → .toon format
+├── .specify/                       # Speckit AI workflow templates
+├── .claude/commands/               # Claude Code slash commands (speckit.*)
+├── biome.json                      # Linter + formatter config
+├── tsconfig.json                   # Extension Host TypeScript config
+├── vite.extension.config.ts        # Extension bundle config
+├── .releaserc.json                 # Semantic Release config
+└── CLAUDE.md                       # This file
 ```
 
-## Development Workflow & Commands
+---
 
-### Commit Message Guidelines
+## Core Data Model
 
-**IMPORTANT: Keep commit messages simple for squash merge workflow.**
+### Node Types (`src/shared/types/workflow-definition.ts`)
 
-#### Format
+```typescript
+enum NodeType {
+  Start         = 'start',
+  End           = 'end',
+  Prompt        = 'prompt',
+  SubAgent      = 'subAgent',
+  AskUserQuestion = 'askUserQuestion',
+  IfElse        = 'ifElse',       // 2-branch conditional
+  Switch        = 'switch',       // N-branch conditional
+  Branch        = 'branch',       // LEGACY — kept for backward compat only
+  Skill         = 'skill',        // Claude Code Skill integration
+  Mcp           = 'mcp',          // MCP tool integration
+  SubAgentFlow  = 'subAgentFlow', // Reference to a nested sub-agent flow
+}
+```
+
+### Workflow JSON Schema
+- Stored in `.vscode/workflows/*.json`
+- `schemaVersion`: `"1.0.0"` (legacy), `"1.1.0"` (Start/End/Prompt), `"1.2.0"` (SubAgentFlow)
+- Max 50 nodes per workflow; Sub-Agent Flows max 30 nodes
+- Conversation history embedded in `workflow.conversationHistory` (max 20 iterations)
+- Sub-agent flows stored in `workflow.subAgentFlows[]` (same file)
+
+### Key Validation Rules
+| Rule | Value |
+|---|---|
+| Node name | 1–50 chars, `[a-zA-Z0-9_-]` |
+| Workflow name | 1–100 chars |
+| Skill name | 1–64 chars, `[a-z0-9-]` |
+| MCP node name | 1–64 chars, `[a-z0-9-]` |
+| SubAgent prompt | 1–10,000 chars |
+| SubAgent description | 1–200 chars |
+| AskUserQuestion options | 2–4 options |
+| Switch/Branch branches | 2–10 |
+
+---
+
+## Extension ↔ Webview Communication
+
+All communication uses `postMessage`. Types are defined in `src/shared/types/messages.ts`.
+
+### Pattern
+```typescript
+// Webview → Extension
+vscode.postMessage({ type: 'SAVE_WORKFLOW', requestId, payload: { workflow } });
+
+// Extension → Webview
+panel.webview.postMessage({ type: 'SAVE_SUCCESS', requestId, payload: { filePath, timestamp } });
+```
+
+### Key Message Types
+
+**Webview → Extension (`WebviewMessage`)**
+| Message | Trigger |
+|---|---|
+| `SAVE_WORKFLOW` | User clicks Save |
+| `EXPORT_WORKFLOW` | User clicks Export |
+| `LOAD_WORKFLOW_LIST` | Panel opens |
+| `LOAD_WORKFLOW` | User selects workflow |
+| `REFINE_WORKFLOW` | User submits chat message |
+| `CANCEL_REFINEMENT` | User cancels AI refinement |
+| `BROWSE_SKILLS` | User opens Skill browser |
+| `CREATE_SKILL` | User creates a new Skill |
+| `LIST_MCP_SERVERS` | MCP node dialog opens |
+| `GET_MCP_TOOLS` | User selects MCP server |
+| `SHARE_WORKFLOW_TO_SLACK` | User shares to Slack |
+| `IMPORT_WORKFLOW_FROM_SLACK` | Deep link import |
+| `RUN_AS_SLASH_COMMAND` | User clicks Run button |
+
+**Extension → Webview (`ExtensionMessage`)**
+| Message | Meaning |
+|---|---|
+| `LOAD_WORKFLOW` | Send workflow data to canvas |
+| `SAVE_SUCCESS` / `ERROR` | Save result |
+| `REFINEMENT_PROGRESS` | Streaming chunk during AI refinement |
+| `REFINEMENT_SUCCESS` | Final refined workflow |
+| `REFINEMENT_FAILED` / `REFINEMENT_CANCELLED` | Error/cancel |
+| `MCP_SERVERS_RESULT` | MCP server list |
+| `MCP_TOOLS_RESULT` | MCP tool list for server |
+| `SKILL_LIST_LOADED` | Available Skills |
+| `SHARE_WORKFLOW_SUCCESS` / `SENSITIVE_DATA_WARNING` | Slack share result |
+
+---
+
+## Key Services Reference
+
+### Extension Host
+
+| Service | Responsibility |
+|---|---|
+| `claude-code-service.ts` | Executes `claude` CLI via `nano-spawn`; supports streaming (for refinement) and one-shot (for generation/naming). Tracks active processes by `requestId` for cancellation. |
+| `refinement-service.ts` | Builds prompts with conversation history; calls `executeClaudeCodeCLIStreaming()`; parses streaming JSON chunks; validates refined workflow. |
+| `schema-loader-service.ts` | Loads `workflow-schema.json` or `workflow-schema.toon`; in-memory cache; respects `cc-wf-studio.ai.schemaFormat` setting. |
+| `skill-service.ts` | Scans `~/.claude/skills/` (personal) and `.claude/skills/` (project); returns `SkillReference[]`. |
+| `skill-relevance-matcher.ts` | Token-based cosine-like relevance scoring. Threshold: 0.3. Max 20 skills sent to AI. |
+| `mcp-sdk-client.ts` | Connects to MCP servers using `@modelcontextprotocol/sdk`; lists tools and schemas. |
+| `mcp-cache-service.ts` | TTL-based in-memory cache for MCP server/tool lists (invalidated by `REFRESH_MCP_CACHE`). |
+| `export-service.ts` | Converts workflow nodes to `.claude/agents/*.md` and `.claude/commands/*.md` files. |
+| `file-service.ts` | Workspace-relative file I/O; creates `.vscode/workflows/` directory as needed. |
+| `slack-api-service.ts` | Wraps `@slack/web-api`; uploads workflow JSON as file; posts message with "Import to VS Code" button. |
+| `terminal-execution-service.ts` | Opens VSCode terminal and runs workflow as a Claude Code slash command. |
+| `sensitive-data-detector.ts` | Scans workflow JSON for secrets (API keys, tokens, etc.) before Slack sharing. |
+
+### Webview
+
+| Service | Responsibility |
+|---|---|
+| `vscode-bridge.ts` | Promise-based wrappers around `postMessage` with `requestId` correlation and 10s timeout. |
+| `workflow-store.ts` | Zustand store: React Flow nodes/edges, active workflow, Sub-Agent Flow edit state, interaction mode (pan/selection), minimap visibility. |
+| `refinement-store.ts` | Zustand store: chat messages (with loading/error states), streaming text accumulation, model selection. |
+
+---
+
+## Development Workflow
+
+### Build Commands
+
+```bash
+# Full production build (runs generate:toon → build:webview → build:extension)
+npm run build
+
+# Development build (no minification)
+npm run build:dev
+
+# Generate toon schema from JSON schema
+npm run generate:toon
+
+# Watch mode (extension only)
+npm run watch
+
+# Watch mode (webview only — use alongside watch for hot reload)
+npm run watch:webview
+```
+
+### Code Quality (run in this order before committing)
+
+```bash
+npm run format   # Biome: auto-fix formatting
+npm run lint     # Biome: check for linting issues
+npm run check    # Biome: combined lint + format verification
+npm run build    # Verify TypeScript compilation
+```
+
+### Running Tests
+
+```bash
+# Webview unit tests (Vitest)
+npm run test:unit         # = cd src/webview && npm run test
+
+# VSCode integration tests
+npm run test:integration  # = vscode-test
+
+# Full test suite
+npm run test
+```
+
+**Testing policy**: Unit/integration tests cover webview utilities. All feature changes
+require manual E2E testing in the VSCode Extension Development Host (`F5`).
+
+---
+
+## Commit Message Guidelines
+
+Keep messages simple for the squash-merge workflow.
+
+### Format
 ```
 <type>: <subject>
 
-<optional body with bullet points>
+- bullet: what changed
+- bullet: what changed
 ```
 
-#### Example
-```
-fix: add missing MCP node definition to workflow schema
+### Types
+| Type | Semantic Release effect |
+|---|---|
+| `feat:` | Minor version bump |
+| `fix:` | Patch version bump |
+| `improvement:` | Patch version bump |
+| `perf:` | Patch version bump |
+| `docs:`, `refactor:`, `chore:`, `style:`, `test:`, `build:`, `ci:` | No release |
 
-- Added 'mcp' to supportedNodeTypes
-- Added complete MCP node type definition with field constraints
-- Fixes MCP_INVALID_PARAMETERS and MCP_INVALID_MODE validation errors
-```
+### Rules
+- Subject: ≤50 chars, imperative mood, no trailing period
+- Body: 3–5 bullets max describing **what** changed
+- Put **why** and **how** in the PR description, not the commit
+- No code blocks, no checkbox lists, no multi-paragraph explanations
 
-#### Rules
-- **Subject**: 50 characters max, imperative mood, no period
-- **Body**: 3-5 bullet points max, "what" changed only
-- **Details**: Put "why" and "how" in PR description, NOT commit message
+---
 
-#### Types
-- `feat:` - New feature (minor version bump)
-- `fix:` - Bug fix (patch version bump)
-- `improvement:` - Minor enhancement to existing feature (patch version bump)
-- `docs:` - Documentation only
-- `refactor:` - Code refactoring
-- `chore:` - Build/tooling changes
+## Automated Release Process
 
-#### What to Avoid
-❌ Long explanations (Problem/Solution/Impact sections)
-❌ Multiple paragraphs
-❌ Code blocks
-❌ Test results with checkboxes
+Releases are fully automated via Semantic Release triggered by pushes to `production`.
 
-✅ Simple 3-5 line summary of changes
+**Steps**: Semantic Release analyzes commits → bumps version → updates
+`package.json`, `src/webview/package.json`, `src/webview/package-lock.json`,
+`CHANGELOG.md` → creates GitHub release → builds and uploads `.vsix` →
+merges back to `main`.
 
-### Code Quality Checks (Required Before Commit/PR)
+**Do not manually update version numbers.** If necessary, update all three
+package files together and run `cd src/webview && npm install`.
 
-**Always run these commands in the following order after code modifications:**
+---
 
-```bash
-npm run format  # Auto-format code with Biome
-npm run lint    # Check for linting issues
-npm run check   # Run all Biome checks (lint + format verification)
-npm run build   # Build extension and webview (verify compilation)
-```
+## Code Style Conventions
 
-### Command Execution Timing
+1. **No `any` types** — `noImplicitAny: true` in tsconfig
+2. **No unused vars/params** — enforced by tsconfig + Biome
+3. **Shared types only in `src/shared/`** — never import Extension Host types into Webview
+4. **All errors logged** to the "Claude Code Workflow Studio" Output Channel via `log()`
+5. **i18n everywhere** — user-facing strings must go through the i18n service (5 locales: en, ja, ko, zh-CN, zh-TW)
+6. **ISO 8601 timestamps** — all `timestamp` fields in payloads use ISO 8601 strings
+7. **requestId correlation** — all async webview↔extension messages include `requestId`
+8. **Skill names**: lowercase, hyphens, numbers only — `[a-z0-9-]`
+9. **Node names**: alphanumeric + `_-` — `[a-zA-Z0-9_-]`
 
-#### During Development
-1. **After code modification**:
-   ```bash
-   npm run format && npm run lint && npm run check
-   ```
-   - Fixes formatting issues automatically
-   - Identifies linting problems
-   - Verifies code quality standards
+---
 
-2. **Before manual E2E testing**:
-   ```bash
-   npm run build
-   ```
-   - Compiles TypeScript and builds extension
-   - Required for testing changes in VSCode
+## Configuration Settings (`package.json` contributes)
 
-3. **Before git commit**:
-   ```bash
-   npm run format && npm run lint && npm run check
-   ```
-   - Ensures all code quality standards are met
-   - Prevents committing code with linting/formatting issues
+| Setting | Default | Description |
+|---|---|---|
+| `cc-wf-studio.ai.schemaFormat` | `"toon"` | Schema format for AI prompts. `"toon"` reduces tokens ~23%. |
+| `cc-wf-studio.ai.collectMetrics` | `false` | Log A/B metrics for schema format comparison. |
 
-#### Testing
-- **Unit/Integration tests**: Not required (manual E2E testing only)
-- **Manual E2E testing**: Required for all feature changes and bug fixes
-  - Run `npm run build` first
-  - Test in VSCode Extension Development Host
+---
 
-## Version Update Procedure
+## File Paths Reference
 
-**IMPORTANT: Version updates and releases are fully automated via Semantic Release and GitHub Actions.**
+| Purpose | Path |
+|---|---|
+| Saved workflows | `.vscode/workflows/*.json` |
+| Exported slash commands | `.claude/commands/*.md` |
+| Exported sub-agents | `.claude/agents/*.md` |
+| Project skills | `.claude/skills/*.md` |
+| Personal skills | `~/.claude/skills/*.md` |
+| Workflow schema (JSON) | `resources/workflow-schema.json` |
+| Workflow schema (toon) | `resources/workflow-schema.toon` |
+| Output channel name | `"Claude Code Workflow Studio"` |
 
-### Automated Release Process
-
-This project uses **Semantic Release** with **GitHub Actions** for fully automated versioning, changelog generation, and publishing.
-
-#### Release Workflow (`.github/workflows/release.yml`)
-
-**Trigger**: Push to `production` branch
-
-**Automated Steps**:
-1. **Semantic Release** analyzes commit messages and determines version bump
-2. **Version Update**: Updates `package.json`, `src/webview/package.json`, `src/webview/package-lock.json`
-3. **Changelog Generation**: Automatically updates `CHANGELOG.md`
-4. **Git Commit**: Creates release commit with message `chore(release): ${version} [skip ci]`
-5. **GitHub Release**: Creates GitHub release with release notes
-6. **VSIX Build**: Builds and packages the extension
-7. **VSIX Upload**: Uploads `.vsix` file to GitHub release
-8. **Version Sync**: Merges version changes from `production` to `main` branch
-
-#### Commit Message Convention (Conventional Commits)
-
-The version bump is determined by commit message prefixes:
-
-- `feat:` → **Minor** version bump (e.g., 2.0.0 → 2.1.0)
-- `fix:` → **Patch** version bump (e.g., 2.1.0 → 2.1.1)
-- `perf:` → **Patch** version bump
-- `revert:` → **Patch** version bump
-- **BREAKING CHANGE** in commit body → **Major** version bump (e.g., 2.1.0 → 3.0.0)
-- `docs:`, `style:`, `chore:`, `refactor:`, `test:`, `build:`, `ci:` → No release
-
-**Example commit messages**:
-```bash
-feat: add MCP node integration
-fix: resolve parameter validation issue
-feat!: redesign workflow export format (BREAKING CHANGE)
-```
-
-#### Changelog Sections (`.releaserc.json`)
-
-Generated changelog groups commits by type:
-
-- **Features** (`feat:`)
-- **Bug Fixes** (`fix:`)
-- **Performance Improvements** (`perf:`)
-- **Reverts** (`revert:`)
-- **Code Refactoring** (`refactor:`) - visible
-- **Documentation** (`docs:`) - visible
-- **Styles** (`style:`) - hidden
-- **Tests** (`test:`) - hidden
-- **Build System** (`build:`) - hidden
-- **Continuous Integration** (`ci:`) - hidden
-- **Miscellaneous Chores** (`chore:`) - hidden
-
-#### Automated File Updates
-
-Semantic Release automatically updates:
-- `package.json` (root)
-- `src/webview/package.json`
-- `src/webview/package-lock.json`
-- `CHANGELOG.md`
-
-These files are committed with `[skip ci]` to prevent infinite loops.
-
-#### Manual Version Updates (NOT RECOMMENDED)
-
-**DO NOT manually update version numbers unless absolutely necessary.**
-
-If manual update is required:
-1. Update `package.json` (root directory) - `"version"` field
-2. Update `src/webview/package.json` - `"version"` field
-3. Run `cd src/webview && npm install` to update `package-lock.json`
-4. Commit all three files together
-
-Manual version updates will be overwritten by the next automated release.
-
-## Code Style
-
-TypeScript 5.x (VSCode Extension Host), React 18.x (Webview UI): Follow standard conventions
-
-## Recent Changes
-- 001-mcp-natural-language-mode: Added TypeScript 5.3.0 (VSCode Extension Host), TypeScript/React 18.2 (Webview UI) + VSCode Extension API 1.80.0+, React 18.2, React Flow (visual canvas), Zustand (state management), existing MCP SDK client services
-- 001-mcp-node: Added TypeScript 5.3.0 (VSCode Extension Host), TypeScript/React 18.2 (Webview UI) + VSCode Extension API 1.80.0+, React 18.2, React Flow (visual canvas), Zustand (state management), child_process (Claude Code CLI execution)
-
-
-<!-- MANUAL ADDITIONS START -->
+---
 
 ## Architecture Sequence Diagrams
 
-このセクションでは、cc-wf-studioの主要なデータフローをMermaid形式のシーケンス図で説明します。
-
-### アーキテクチャ概要
+### Architecture Overview
 
 ```mermaid
 flowchart TB
@@ -217,7 +453,7 @@ flowchart TB
             Services["Services<br/>src/extension/services/"]
             Utils["Utilities<br/>src/extension/utils/"]
         end
-        subgraph Webview["Webview (React)"]
+        subgraph Webview["Webview (React 19)"]
             Components["Components<br/>src/webview/src/components/"]
             Stores["Zustand Stores<br/>src/webview/src/stores/"]
             WVServices["Services<br/>src/webview/src/services/"]
@@ -237,7 +473,7 @@ flowchart TB
     ExtHost --> MCP
 ```
 
-### ワークフロー保存フロー
+### Workflow Save Flow
 
 ```mermaid
 sequenceDiagram
@@ -261,7 +497,7 @@ sequenceDiagram
     Toolbar->>User: Show notification
 ```
 
-### AI ワークフロー改善フロー (Refinement)
+### AI Workflow Refinement Flow (Streaming)
 
 ```mermaid
 sequenceDiagram
@@ -300,7 +536,7 @@ sequenceDiagram
     Panel->>User: Show refined workflow
 ```
 
-### Slack ワークフロー共有フロー
+### Slack Workflow Share Flow
 
 ```mermaid
 sequenceDiagram
@@ -331,7 +567,7 @@ sequenceDiagram
     Dialog->>User: Show permalink
 ```
 
-### Slack ワークフローインポートフロー (Deep Link)
+### Slack Workflow Import Flow (Deep Link)
 
 ```mermaid
 sequenceDiagram
@@ -356,7 +592,7 @@ sequenceDiagram
     Store->>User: Display on canvas
 ```
 
-### MCP サーバー/ツール取得フロー
+### MCP Server/Tool Discovery Flow
 
 ```mermaid
 sequenceDiagram
@@ -390,157 +626,38 @@ sequenceDiagram
 
 ---
 
-## AI-Assisted Skill Node Generation (Feature 001-ai-skill-generation)
+## Feature Notes
 
-### Key Files and Components
+### AI Skill Node Generation
+- Relevance threshold: 0.3 (lower = more recall, 0.5 was too strict)
+- Max 20 Skills sent to AI prompt (prevents timeout)
+- Project scope preferred over personal when duplicate names exist
+- Missing Skills → `validationStatus: 'missing'` (not an error, just a warning)
+- **Lesson**: Do not expose user controls that claim to restrict AI behavior — AI generation is non-deterministic and the AI may include Skills regardless of prompt exclusions.
 
-#### Extension Host Services
-- **src/extension/services/skill-relevance-matcher.ts**
-  - Calculates relevance scores between user descriptions and Skills using keyword matching
-  - `tokenize()`: Removes stopwords, filters by min length (3 chars)
-  - `calculateSkillRelevance()`: Formula: `score = |intersection| / sqrt(|userTokens| * |skillTokens|)`
-  - `filterSkillsByRelevance()`: Filters by threshold (0.6), limits to 20, prefers project scope
-  - No new library dependencies (per user constraint)
+### AI Workflow Generation
+- Timeout: 90 seconds
+- Schema format: `toon` by default (23% fewer tokens than JSON)
+- Schema is cached in memory by `schema-loader-service.ts`
+- Validated by `validate-workflow.ts` before sending to Webview
+- `resources/workflow-schema.json` is included in the VSIX (not in `.vscodeignore`)
 
-- **src/extension/commands/ai-generation.ts** (Enhanced)
-  - Scans personal + project Skills in parallel (`Promise.all`)
-  - Filters Skills by relevance to user description
-  - Constructs AI prompt with "Available Skills" section (JSON format)
-  - Resolves `skillPath` post-generation for AI-generated Skill nodes
-  - Marks missing Skills as `validationStatus: 'missing'`
+### MCP Node Modes
+Three configuration modes for MCP nodes:
+1. `manualParameterConfig` — user fills in all parameters explicitly
+2. `aiParameterConfig` — user provides a description; AI fills in parameters at runtime
+3. `aiToolSelection` — AI selects which MCP tool to use from a list of available tools
 
-- **src/extension/utils/validate-workflow.ts** (Extended)
-  - `validateSkillNode()`: Validates required fields, name format, length constraints
-  - Error codes: SKILL_MISSING_FIELD, SKILL_INVALID_NAME, SKILL_NAME_TOO_LONG, etc.
-  - Integrated into `validateAIGeneratedWorkflow()` flow
+### Sub-Agent Flow
+- Nested workflows stored in `workflow.subAgentFlows[]` in the same JSON file
+- Reference nodes (`SubAgentFlowNode`) appear on the main canvas
+- The `SubAgentFlowDialog` temporarily replaces the main canvas for editing
+- `mainWorkflowSnapshot` in `workflow-store` saves/restores main canvas state
 
-#### Resources
-- **resources/workflow-schema.json** (Updated)
-  - Added Skill node type documentation (~1.5KB addition)
-  - Instructions for AI: "Use when user description matches Skill's purpose"
-  - Field descriptions: name, description, scope, skillPath (auto-resolved), validationStatus
-  - File size: 16.5KB (within tolerance)
+### Windows Compatibility
+- Extension Host uses `nano-spawn` instead of raw `child_process.spawn` for Claude CLI execution
+- This resolved cross-platform issues (Issue #79)
 
-### Message Flow
-```
-Webview (AiGenerationDialog)
-  → postMessage(GENERATE_WORKFLOW)
-  → Extension (ai-generation.ts)
-  → scanAllSkills() + loadWorkflowSchema() (parallel)
-  → filterSkillsByRelevance(userDescription, availableSkills)
-  → constructPrompt(description, schema, filteredSkills)
-  → ClaudeCodeService.executeClaudeCodeCLI()
-  → Parse & resolveSkillPaths(workflow, availableSkills)
-  → Validate (including Skill nodes)
-  → postMessage(GENERATION_SUCCESS | GENERATION_FAILED)
-  → Webview (workflow-store.addGeneratedWorkflow())
-```
-
-### Key Constraints
-- Max 20 Skills in AI prompt (prevent timeout)
-- Relevance threshold: 0.3 (30%) - tested 0.5 but 0.3 provides better recall without sacrificing quality
-- Keyword matching: O(n+m) complexity
-- Duplicate handling: Project scope preferred over personal
-- Generation timeout: 90 seconds
-
-### Error Handling
-- Skill not found → `validationStatus: 'missing'`
-- Skill file malformed → `validationStatus: 'invalid'`
-- All errors logged to "Claude Code Workflow Studio" Output Channel
-
-### Design Decisions & Lessons Learned
-
-**Phase 5 (User Skill Selection) - Rejected**
-
-During development, we attempted to implement a UI feature allowing users to manually select which Skills to include/exclude in AI generation. This was intended to prevent timeouts when users have many Skills installed.
-
-**Why it was rejected:**
-- **AI generation control has inherent limitations**: The AI prompt is a "suggestion" not a "command"
-- **Unpredictable behavior**: Even when Skills are excluded from the prompt, the AI may still generate Skill nodes based on its own interpretation of the user's description
-- **Poor UX**: Users selecting "don't use this Skill" would experience confusion when the AI uses it anyway
-- **Uncontrollable AI behavior**: The final decision of which nodes to generate belongs to the AI, not the prompt engineering
-
-**Key lesson:**
-> Do not implement user-facing features that promise control over AI behavior that cannot be guaranteed. AI generation is inherently probabilistic, and features requiring deterministic outcomes should be avoided.
-
-**Alternative approaches for timeout prevention:**
-- Dynamic timeout adjustment based on Skill count
-- Adaptive relevance threshold tuning (e.g., 0.3 → 0.5 for high Skill counts)
-- Maintain strict MAX_SKILLS_IN_PROMPT limit (currently 20)
-
----
-
-## AI-Assisted Workflow Generation (Feature 001-ai-workflow-generation)
-
-### Key Files and Components
-
-#### Extension Host Services
-- **src/extension/services/claude-code-service.ts**
-  - Executes Claude Code CLI via child_process.spawn()
-  - Handles timeout (30s default), error mapping (COMMAND_NOT_FOUND, TIMEOUT, etc.)
-  - Includes comprehensive logging to VSCode Output Channel
-
-- **src/extension/services/schema-loader-service.ts**
-  - Loads workflow-schema.json from resources/ directory
-  - Implements in-memory caching for performance
-  - Provides schema to AI for context during generation
-
-- **src/extension/commands/ai-generation.ts**
-  - Main command handler for GENERATE_WORKFLOW messages from Webview
-  - Orchestrates: schema loading → CLI execution → parsing → validation
-  - Sends success/failure messages back to Webview with execution metrics
-
-- **src/extension/utils/validate-workflow.ts**
-  - Validates AI-generated workflows against VALIDATION_RULES
-  - Checks node count (<50), connection validity, required fields
-  - Returns structured validation errors for user feedback
-
-#### Webview Components
-- **src/webview/src/services/ai-generation-service.ts**
-  - Bridge between Webview UI and Extension Host
-  - Sends GENERATE_WORKFLOW messages via postMessage
-  - Returns Promise that resolves to workflow or AIGenerationError
-
-- **src/webview/src/components/dialogs/AiGenerationDialog.tsx**
-  - Modal dialog for user description input (max 2000 chars)
-  - Handles loading states, error display, success notifications
-  - Fully internationalized (5 languages: en, ja, ko, zh-CN, zh-TW)
-  - Keyboard shortcuts: Ctrl/Cmd+Enter (generate), Esc (cancel)
-
-#### Resources
-- **resources/workflow-schema.json**
-  - Comprehensive schema documentation for AI context
-  - Documents all 7 node types (Start, End, Prompt, SubAgent, AskUserQuestion, IfElse, Switch)
-  - Includes validation rules and 3 example workflows
-  - Size: <10KB (optimized for token efficiency)
-  - **IMPORTANT**: Included in VSIX package (not excluded by .vscodeignore)
-
-#### Documentation
-- **docs/schema-maintenance.md**
-  - Maintenance guide for workflow-schema.json
-  - Synchronization procedures between TypeScript types and JSON schema
-  - Update workflows, validation rules mapping, common tasks
-  - File size optimization guidelines (target <10KB, max 15KB)
-
-### Message Flow
-```
-Webview (AiGenerationDialog)
-  → postMessage(GENERATE_WORKFLOW)
-  → Extension (ai-generation.ts)
-  → ClaudeCodeService.executeClaudeCodeCLI()
-  → Parse & Validate
-  → postMessage(GENERATION_SUCCESS | GENERATION_FAILED)
-  → Webview (workflow-store.addGeneratedWorkflow())
-```
-
-### Error Handling
-- All errors mapped to specific error codes for i18n
-- Comprehensive logging to "Claude Code Workflow Studio" Output Channel
-- Execution time tracking for all operations (success and failure)
-
-### Testing Notes
-- T052-T054: Manual testing scenarios (simple/medium/complex workflows, error scenarios)
-- T055: VSCode Output Channel logging implemented ✓
-- Unit/integration tests deferred (T011-T015, T019, T023, T028, T032, T035, T040)
-
-<!-- MANUAL ADDITIONS END -->
+### Schema Maintenance
+- When adding a new node type: update `workflow-definition.ts`, `workflow-schema.json`, `workflow-schema.toon` (regenerated via `npm run generate:toon`), and `validate-workflow.ts`
+- See `docs/schema-maintenance.md` for the full synchronization checklist
